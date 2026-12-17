@@ -538,6 +538,35 @@ export async function postIssueCommentAsHuman(
 }
 
 /**
+ * Convenience: open an issue on the seeded repo with the given user token.
+ * Triggers an `issues` webhook dispatch with action `opened`.
+ */
+export async function openIssueAs(
+  emulator: GitHubEmulatorHandle,
+  token: string,
+  options: { title: string; body?: string }
+): Promise<{ id: number; number: number }> {
+  const response = await fetch(
+    `${emulator.apiUrl}/repos/${emulator.owner}/${emulator.repo}/issues`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/vnd.github+json",
+      },
+      body: JSON.stringify(options),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(
+      `emulator POST /issues failed: ${response.status} ${await response.text()}`
+    );
+  }
+  return (await response.json()) as { id: number; number: number };
+}
+
+/**
  * Convenience: post a review comment as the human user. The comment is
  * attached to the seeded PR (`emulator.prNumber`) and replies to the seeded
  * review comment by default, mirroring how a review-thread reply event would

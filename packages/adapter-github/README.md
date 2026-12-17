@@ -162,7 +162,7 @@ Better rate limits, security, and supports multiple installations.
 
 **Single-tenant:**
 
-Set `installationId` to accept comments only from that GitHub App installation. After verification, a new comment (`issue_comment` or `pull_request_review_comment` with action `created`) from a different installation gets a `404`, handlers don't run, and the adapter logs a warning with both IDs. The check runs whether you verify with `webhookSecret` or a custom `webhookVerifier`, and other event types and actions aren't checked.
+Set `installationId` to accept comments only from that GitHub App installation. After verification, a new issue (`issues` with action `opened`) or a new comment (`issue_comment` or `pull_request_review_comment` with action `created`) from a different installation gets a `404`, handlers don't run, and the adapter logs a warning with both IDs. The check runs whether you verify with `webhookSecret` or a custom `webhookVerifier`, and other event types and actions aren't checked.
 
 Deliveries without an `installation` object still reach handlers. GitHub omits it from repository and organization webhooks, so those keep working in this mode. Vercel Connect mode (`installationToken`) has no configured installation ID and skips this check.
 
@@ -243,7 +243,9 @@ For repository or organization webhooks:
 2. Set **Payload URL** to `https://your-domain.com/api/webhooks/github`
 3. Set **Content type** to `application/json` (required — the default `application/x-www-form-urlencoded` does not work)
 4. Set **Secret** to match your `webhookSecret`
-5. Select events: Issue comments, Pull request review comments
+5. Select events: Issues, Issue comments, Pull request review comments
+
+A newly opened issue reaches your handlers as the first message of its issue thread. The message text is the issue title followed by the body, and the message ID is the issue's numeric `id`. The adapter ignores other `issues` actions, such as `edited` and `closed`, and issues opened by the bot itself.
 
 > **Warning:** GitHub App webhooks are configured during app creation. Make sure to select `application/json` as the content type.
 
@@ -370,7 +372,7 @@ GITHUB_API_URL=https://github.example.com/api/v3
 
 ### Bot not responding to mentions
 
-- Verify webhook events are configured (issue_comment, pull_request_review_comment)
+- Verify webhook events are configured (issues, issue_comment, pull_request_review_comment)
 - Check the webhook URL is correct and accessible
 - Ensure the `userName` config matches your bot's GitHub username
 

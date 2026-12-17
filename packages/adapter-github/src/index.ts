@@ -36,6 +36,7 @@ import { GitHubFormatConverter } from "./markdown";
 import type {
   GitHubAdapterAutoConfig,
   GitHubAdapterConfig,
+  GitHubIssue,
   GitHubIssueComment,
   GitHubRawMessage,
   GitHubReactionContent,
@@ -44,6 +45,7 @@ import type {
   GitHubUser,
   GitHubWebhookVerifier,
   IssueCommentWebhookPayload,
+  IssuesWebhookPayload,
   PullRequestReviewCommentWebhookPayload,
 } from "./types";
 
@@ -657,6 +659,7 @@ export class GitHubAdapter
 
     // Parse the JSON payload
     let payload:
+      | IssuesWebhookPayload
       | IssueCommentWebhookPayload
       | PullRequestReviewCommentWebhookPayload;
     try {
@@ -684,9 +687,10 @@ export class GitHubAdapter
       installationId !== this.fixedInstallationId
     ) {
       const wouldDispatch =
-        (eventType === "issue_comment" ||
+        ((eventType === "issue_comment" ||
           eventType === "pull_request_review_comment") &&
-        payload.action === "created";
+          payload.action === "created") ||
+        (eventType === "issues" && payload.action === "opened");
       if (!wouldDispatch) {
         return new Response("ok", { status: 200 });
       }
@@ -719,7 +723,14 @@ export class GitHubAdapter
 
     // Handle events
     const ctx = { installationId };
-    if (eventType === "issue_comment") {
+    if (eventType === "issues") {
+      const issuesPayload = payload as IssuesWebhookPayload;
+      if (issuesPayload.action === "opened") {
+        this.requestContext.run(ctx, () => {
+          this.handleIssueOpened(issuesPayload, installationId, options);
+        });
+      }
+    } else if (eventType === "issue_comment") {
       const issuePayload = payload as IssueCommentWebhookPayload;
       if (issuePayload.action === "created") {
         this.requestContext.run(ctx, () => {
@@ -761,6 +772,41 @@ export class GitHubAdapter
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Handle issues webhook with action `opened`. The new issue becomes the root
+   * message of its issue thread.
+   */
+  protected handleIssueOpened(
+    payload: IssuesWebhookPayload,
+    _installationId: number | undefined,
+    options?: WebhookOptions
+  ): void {
+    if (!this.chat) {
+      this.logger.warn("Chat instance not initialized, ignoring issue");
+      return;
+    }
+
+    const { issue, repository, sender } = payload;
+
+    const threadId = this.encodeThreadId({
+      owner: repository.owner.login,
+      repo: repository.name,
+      prNumber: issue.number,
+      type: "issue",
+    });
+
+    // Check if this is from the bot itself
+    if (sender.id === this._botUserId) {
+      this.logger.debug("Ignoring issue from self", {
+        issueNumber: issue.number,
+      });
+      return;
+    }
+
+    const message = this.parseIssue(issue, repository, threadId);
+    this.chat.processMessage(this, threadId, message, options);
   }
 
   /**
@@ -860,6 +906,47 @@ export class GitHubAdapter
       text,
       isMention: markdownMentionsUser(formatted, this.userName, this.botUserId),
     };
+  }
+
+  /**
+   * Parse an issue into a normalized Message. The text is the issue title,
+   * followed by the body when there is one.
+   */
+  protected parseIssue(
+    issue: GitHubIssue,
+    repository: { owner: GitHubUser; name: string },
+    threadId: string
+  ): Message<GitHubRawMessage> {
+    const content = issue.body
+      ? `${issue.title}\n\n${issue.body}`
+      : issue.title;
+
+    return new Message({
+      id: issue.id.toString(),
+      threadId,
+      ...this.parseCommentBody(content),
+      raw: {
+        type: "issue",
+        issue,
+        repository: {
+          id: 0, // Not needed for raw storage
+          name: repository.name,
+          full_name: `${repository.owner.login}/${repository.name}`,
+          owner: repository.owner,
+        },
+        prNumber: issue.number,
+      },
+      author: this.parseAuthor(issue.user),
+      metadata: {
+        dateSent: new Date(issue.created_at),
+        edited: issue.created_at !== issue.updated_at,
+        editedAt:
+          issue.created_at !== issue.updated_at
+            ? new Date(issue.updated_at)
+            : undefined,
+      },
+      attachments: [],
+    });
   }
 
   /**
@@ -1746,6 +1833,19 @@ export class GitHubAdapter
    * Parse a raw message into normalized format.
    */
   parseMessage(raw: GitHubRawMessage): Message<GitHubRawMessage> {
+    if (raw.type === "issue") {
+      const threadId = this.encodeThreadId({
+        owner: raw.repository.owner.login,
+        repo: raw.repository.name,
+        prNumber: raw.prNumber,
+        type: "issue",
+      });
+      return this.parseIssue(
+        raw.issue,
+        { owner: raw.repository.owner, name: raw.repository.name },
+        threadId
+      );
+    }
     if (raw.type === "issue_comment") {
       const threadType = raw.threadType ?? "pr";
       const threadId = this.encodeThreadId({
@@ -1789,7 +1889,8 @@ export class GitHubAdapter
     const { repository, prNumber } = githubRaw;
     const [owner, repo] = repository.full_name.split("/");
     const isIssue =
-      githubRaw.type === "issue_comment" && githubRaw.threadType === "issue";
+      githubRaw.type === "issue" ||
+      (githubRaw.type === "issue_comment" && githubRaw.threadType === "issue");
 
     try {
       const octokit = this.octokit;

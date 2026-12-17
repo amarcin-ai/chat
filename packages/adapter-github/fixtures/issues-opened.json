@@ -1,0 +1,68 @@
+{
+  "action": "opened",
+  "issue": {
+    "url": "https://api.github.com/repos/acme/app/issues/7",
+    "html_url": "https://github.com/acme/app/issues/7",
+    "id": 3001234567,
+    "node_id": "I_kwDOAAAAAc6y4Zxx",
+    "number": 7,
+    "title": "alert(gatus): api",
+    "user": {
+      "login": "monitor-bot",
+      "id": 4242,
+      "node_id": "U_kgDOAAAQkg",
+      "avatar_url": "https://avatars.githubusercontent.com/u/4242?v=4",
+      "type": "User",
+      "site_admin": false
+    },
+    "labels": [],
+    "state": "open",
+    "locked": false,
+    "assignee": null,
+    "assignees": [],
+    "milestone": null,
+    "comments": 0,
+    "created_at": "2026-01-15T08:30:00Z",
+    "updated_at": "2026-01-15T08:30:00Z",
+    "closed_at": null,
+    "author_association": "OWNER",
+    "body": "An alert for **api** has been triggered due to having failed 3 time(s) in a row\n\n## Condition results\n- :x: - `[STATUS] == 200`",
+    "reactions": {
+      "url": "https://api.github.com/repos/acme/app/issues/7/reactions",
+      "total_count": 0,
+      "+1": 0,
+      "-1": 0,
+      "laugh": 0,
+      "hooray": 0,
+      "confused": 0,
+      "heart": 0,
+      "rocket": 0,
+      "eyes": 0
+    },
+    "state_reason": null
+  },
+  "repository": {
+    "id": 1,
+    "node_id": "R_kgDOAAAAAQ",
+    "name": "app",
+    "full_name": "acme/app",
+    "private": true,
+    "owner": {
+      "login": "acme",
+      "id": 10,
+      "node_id": "O_kgDOAAAACg",
+      "avatar_url": "https://avatars.githubusercontent.com/u/10?v=4",
+      "type": "Organization",
+      "site_admin": false
+    },
+    "html_url": "https://github.com/acme/app"
+  },
+  "sender": {
+    "login": "monitor-bot",
+    "id": 4242,
+    "node_id": "U_kgDOAAAQkg",
+    "avatar_url": "https://avatars.githubusercontent.com/u/4242?v=4",
+    "type": "User",
+    "site_admin": false
+  }
+}

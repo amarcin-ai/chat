@@ -29,6 +29,7 @@ import {
   createGitHubEmulator,
   type GitHubEmulatorHandle,
   type GitHubWebhookForwarder,
+  openIssueAs,
   postIssueCommentAsHuman,
   postReviewCommentReplyAsHuman,
   silentLogger,
@@ -124,6 +125,62 @@ describe("GitHub emulator: inbound webhook flow", () => {
           c.issue_number === emulator.issueNumber
       );
     expect(replies.map((c) => c.body)).toEqual(["got it"]);
+  });
+
+  it("delivers a human-opened issue to onNewMessage as the root of its issue thread", async () => {
+    const captured = vi.fn<(thread: Thread, message: Message) => void>();
+    chat.onNewMessage(ANY_CHAR_PATTERN, async (thread, message) => {
+      captured(thread, message);
+      await thread.post("on it");
+    });
+
+    const issue = await openIssueAs(emulator, emulator.humanUserToken, {
+      title: "alert(gatus): api",
+      body: "An alert for api has been triggered",
+    });
+
+    await waitForGitHubDelivery(
+      emulator,
+      (d) => d.event === "issues" && d.action === "opened" && d.success
+    );
+    await tracker.waitForAll();
+
+    expect(captured).toHaveBeenCalledTimes(1);
+    const [thread, message] = captured.mock.calls[0];
+    expect(thread.id).toBe(
+      `github:${emulator.owner}/${emulator.repo}:issue:${issue.number}`
+    );
+    expect(message.id).toBe(String(issue.id));
+    expect(message.text).toBe(
+      "alert(gatus): api\n\nAn alert for api has been triggered"
+    );
+    expect(message.author.userName).toBe(emulator.humanLogin);
+
+    const replies = emulator.ghStore.comments
+      .all()
+      .filter(
+        (c) =>
+          c.user_id === emulator.botUserId &&
+          c.comment_type === "issue" &&
+          c.issue_number === issue.number
+      );
+    expect(replies.map((c) => c.body)).toEqual(["on it"]);
+  });
+
+  it("does not invoke handlers for issues the bot opens", async () => {
+    const handler = vi.fn();
+    chat.onNewMessage(ANY_CHAR_PATTERN, () => {
+      handler();
+    });
+
+    await openIssueAs(emulator, emulator.botToken, { title: "bot issue" });
+    await waitForGitHubDelivery(
+      emulator,
+      (d) => d.event === "issues" && d.action === "opened" && d.success
+    );
+    await tracker.waitForAll();
+
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("delivers a human-authored review comment reply to handlers and posts a threaded reply", async () => {

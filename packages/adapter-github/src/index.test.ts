@@ -18,11 +18,13 @@ import {
   parseMarkdown,
 } from "chat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import issuesOpened from "../fixtures/issues-opened.json";
 import { createGitHubAdapter, GitHubAdapter } from "./index";
 import { GitHubFormatConverter } from "./markdown";
 import type {
   GitHubThreadId,
   IssueCommentWebhookPayload,
+  IssuesWebhookPayload,
   PullRequestReviewCommentWebhookPayload,
 } from "./types";
 
@@ -150,6 +152,12 @@ function makeIssueCommentPayload(
     sender: { id: 1, login: "testuser", type: "User" },
     ...overrides,
   };
+}
+
+function makeIssuesPayload(
+  overrides: Partial<IssuesWebhookPayload> = {}
+): IssuesWebhookPayload {
+  return { ...(issuesOpened as IssuesWebhookPayload), ...overrides };
 }
 
 function makeReviewCommentPayload(
@@ -593,6 +601,7 @@ describe("GitHubAdapter", () => {
       });
 
       describe.each([
+        ["issues", makeIssuesPayload],
         ["issue_comment", makeIssueCommentPayload],
         ["pull_request_review_comment", makeReviewCommentPayload],
       ] as const)("%s", (event, payload) => {
@@ -685,7 +694,7 @@ describe("GitHubAdapter", () => {
       });
 
       it.each([
-        ["issues", { action: "opened" }],
+        ["issues", { action: "closed" }],
         ["pull_request", { action: "opened" }],
         ["issue_comment", makeIssueCommentPayload({ action: "edited" })],
       ] as const)("acknowledges %s deliveries from other installations without dispatching", async (event, basePayload) => {
@@ -1036,6 +1045,110 @@ describe("GitHubAdapter", () => {
       );
     });
 
+    it("should process issues opened as the root message of the issue thread", async () => {
+      const mockChat = createMockChatInstance();
+      mockUsersGetAuthenticated.mockResolvedValueOnce({
+        data: { id: 777, login: "test-bot" },
+      });
+      await adapter.initialize(mockChat);
+
+      const body = JSON.stringify(issuesOpened);
+      const request = makeWebhookRequest(body, "issues", signPayload(body));
+
+      const response = await adapter.handleWebhook(request);
+      expect(response.status).toBe(200);
+      expect(mockChat.processMessage).toHaveBeenCalledTimes(1);
+      const [, threadId, message] = vi.mocked(mockChat.processMessage).mock
+        .calls[0] as [unknown, string, Message];
+      expect(threadId).toBe("github:acme/app:issue:7");
+      expect(message.id).toBe("3001234567");
+      expect(message.threadId).toBe("github:acme/app:issue:7");
+      expect(message.text).toBe(
+        "alert(gatus): api\n\nAn alert for api has been triggered due to having failed 3 time(s) in a row\n\nCondition results\n\n:x: - [STATUS] == 200"
+      );
+      expect(message.isMention).toBe(false);
+      expect(message.author).toEqual({
+        userId: "4242",
+        userName: "monitor-bot",
+        fullName: "monitor-bot",
+        isBot: false,
+        isMe: false,
+      });
+      expect(message.metadata.dateSent).toEqual(
+        new Date("2026-01-15T08:30:00Z")
+      );
+      expect(message.raw).toMatchObject({
+        type: "issue",
+        prNumber: 7,
+        issue: { id: 3001234567, number: 7 },
+      });
+    });
+
+    it("should use the issue title as text when the body is empty", async () => {
+      const mockChat = createMockChatInstance();
+      mockUsersGetAuthenticated.mockResolvedValueOnce({
+        data: { id: 777, login: "test-bot" },
+      });
+      await adapter.initialize(mockChat);
+
+      const body = JSON.stringify(
+        makeIssuesPayload({ issue: { ...issuesOpened.issue, body: null } })
+      );
+      await adapter.handleWebhook(
+        makeWebhookRequest(body, "issues", signPayload(body))
+      );
+
+      expect(mockChat.processMessage).toHaveBeenCalledWith(
+        adapter,
+        "github:acme/app:issue:7",
+        expect.objectContaining({ text: "alert(gatus): api" }),
+        undefined
+      );
+    });
+
+    it("should detect a bot mention in an opened issue", async () => {
+      const mockChat = createMockChatInstance();
+      mockUsersGetAuthenticated.mockResolvedValueOnce({
+        data: { id: 777, login: "test-bot" },
+      });
+      await adapter.initialize(mockChat);
+
+      const body = JSON.stringify(
+        makeIssuesPayload({
+          issue: { ...issuesOpened.issue, body: "@test-bot please look" },
+        })
+      );
+      await adapter.handleWebhook(
+        makeWebhookRequest(body, "issues", signPayload(body))
+      );
+
+      expect(mockChat.processMessage).toHaveBeenCalledWith(
+        adapter,
+        "github:acme/app:issue:7",
+        expect.objectContaining({ isMention: true }),
+        undefined
+      );
+    });
+
+    it.each([
+      "edited",
+      "closed",
+      "reopened",
+    ] as const)("should ignore issues with action %s", async (action) => {
+      const mockChat = createMockChatInstance();
+      mockUsersGetAuthenticated.mockResolvedValueOnce({
+        data: { id: 777, login: "test-bot" },
+      });
+      await adapter.initialize(mockChat);
+
+      const body = JSON.stringify(makeIssuesPayload({ action }));
+      const response = await adapter.handleWebhook(
+        makeWebhookRequest(body, "issues", signPayload(body))
+      );
+      expect(response.status).toBe(200);
+      expect(mockChat).not.toHaveDispatched("processMessage");
+    });
+
     it("should ignore issue_comment with action other than created", async () => {
       const mockChat = createMockChatInstance();
       mockUsersGetAuthenticated.mockResolvedValueOnce({
@@ -1183,6 +1296,17 @@ describe("GitHubAdapter", () => {
       );
     });
 
+    it("should warn and ignore issues when chat not initialized", async () => {
+      const body = JSON.stringify(issuesOpened);
+      const response = await adapter.handleWebhook(
+        makeWebhookRequest(body, "issues", signPayload(body))
+      );
+      expect(response.status).toBe(200);
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        "Chat instance not initialized, ignoring issue"
+      );
+    });
+
     it("should warn and ignore review_comment when chat not initialized", async () => {
       // adapter is NOT initialized (no chat instance)
       const payload = makeReviewCommentPayload();
@@ -1208,6 +1332,21 @@ describe("GitHubAdapter", () => {
     // `selfMessageContract` below. The review-comment self path and the
     // multi-tenant bot-id detection regressions are GitHub-specific and stay
     // local.
+    it("should ignore issues opened by the bot itself", async () => {
+      const mockChat = createMockChatInstance();
+      mockUsersGetAuthenticated.mockResolvedValueOnce({
+        data: { id: 4242, login: "monitor-bot" },
+      });
+      await adapter.initialize(mockChat);
+
+      const body = JSON.stringify(issuesOpened);
+      const response = await adapter.handleWebhook(
+        makeWebhookRequest(body, "issues", signPayload(body))
+      );
+      expect(response.status).toBe(200);
+      expect(mockChat).not.toHaveDispatched("processMessage");
+    });
+
     it("should ignore messages from the bot itself (review comment)", async () => {
       const mockChat = createMockChatInstance();
 
@@ -1867,6 +2006,20 @@ describe("GitHubAdapter", () => {
   });
 
   describe("parseMessage", () => {
+    it("should parse an issue raw message", () => {
+      const message = adapter.parseMessage({
+        type: "issue",
+        issue: issuesOpened.issue as IssuesWebhookPayload["issue"],
+        repository:
+          issuesOpened.repository as IssuesWebhookPayload["repository"],
+        prNumber: 7,
+      });
+      expect(message.id).toBe("3001234567");
+      expect(message.threadId).toBe("github:acme/app:issue:7");
+      expect(message.text.startsWith("alert(gatus): api\n\n")).toBe(true);
+      expect(message.author.userName).toBe("monitor-bot");
+    });
+
     it("should parse an issue_comment raw message", () => {
       const raw = {
         type: "issue_comment" as const,
@@ -3549,6 +3702,44 @@ describe("getUser", () => {
 });
 
 describe("fetchSubject", () => {
+  it("should return issue data from issue raw", async () => {
+    const get = vi.fn().mockResolvedValue({
+      data: {
+        number: 7,
+        title: "alert(gatus): api",
+        body: "An alert",
+        state: "open",
+        html_url: "https://github.com/acme/app/issues/7",
+        user: { id: 4242, login: "monitor-bot" },
+        assignees: [],
+        labels: [],
+      },
+    });
+    const adapter = new GitHubAdapter({
+      token: "ghp_test",
+      webhookSecret: "test-secret",
+      userName: "test-bot",
+    });
+    (adapter as unknown as { defaultOctokit: unknown }).defaultOctokit = {
+      rest: { issues: { get } },
+    };
+
+    const result = await adapter.fetchSubject({
+      type: "issue",
+      issue: issuesOpened.issue as IssuesWebhookPayload["issue"],
+      repository: issuesOpened.repository as IssuesWebhookPayload["repository"],
+      prNumber: 7,
+    });
+    expect(get).toHaveBeenCalledWith({
+      owner: "acme",
+      repo: "app",
+      issue_number: 7,
+    });
+    expect(result?.type).toBe("issue");
+    expect(result?.id).toBe("7");
+    expect(result?.title).toBe("alert(gatus): api");
+  });
+
   it("should return issue data from issue_comment raw", async () => {
     const mockOctokit = {
       rest: {

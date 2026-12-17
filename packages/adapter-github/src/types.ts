@@ -235,6 +235,21 @@ export interface GitHubPullRequest {
 }
 
 /**
+ * GitHub issue object (simplified).
+ */
+export interface GitHubIssue {
+  body: string | null;
+  created_at: string;
+  html_url: string;
+  id: number;
+  number: number;
+  state: "open" | "closed";
+  title: string;
+  updated_at: string;
+  user: GitHubUser;
+}
+
+/**
  * GitHub issue comment (PR-level comment in Conversation tab).
  */
 export interface GitHubIssueComment {
@@ -306,6 +321,18 @@ export interface GitHubInstallation {
 }
 
 /**
+ * Webhook payload for issues events.
+ */
+export interface IssuesWebhookPayload {
+  action: "opened" | "edited" | "deleted" | "closed" | "reopened";
+  /** Present when webhook is from a GitHub App */
+  installation?: GitHubInstallation;
+  issue: GitHubIssue;
+  repository: GitHubRepository;
+  sender: GitHubUser;
+}
+
+/**
  * Webhook payload for issue_comment events.
  */
 export interface IssueCommentWebhookPayload {
@@ -343,9 +370,17 @@ export interface PullRequestReviewCommentWebhookPayload {
 
 /**
  * Platform-specific raw message type for GitHub.
- * Can be either an issue comment or a review comment.
+ * Can be an issue (the root message of its thread), an issue comment, or a
+ * review comment.
  */
 export type GitHubRawMessage =
+  | {
+      type: "issue";
+      issue: GitHubIssue;
+      repository: GitHubRepository;
+      /** The issue number */
+      prNumber: number;
+    }
   | {
       type: "issue_comment";
       comment: GitHubIssueComment;
